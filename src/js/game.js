@@ -42,6 +42,9 @@ function createGame() {
       dir: 'up',
       speed: GHOST_SPEED,
       kind: g.kind,
+      exitDelayMs: g.exitDelayMs,
+      released: g.exitDelayMs === 0,
+      releaseAt: performance.now() + g.exitDelayMs,
     } ) ),
   };
 }
@@ -110,35 +113,88 @@ function movePacman( game ) {
   wrapTunnel( p, width );
 }
 
+function ghostInPen( g ) {
+  return Math.round( g.y ) >= 12;
+}
+
+function canGhostMove( grid, g, dir ) {
+  if ( !canMove( grid, g.x, g.y, dir, 'ghost' ) ) return false;
+  if ( !g.released ) {
+    const d = DIRS[ dir ];
+    const tx = Math.round( g.x + d.x );
+    const ty = Math.round( g.y + d.y );
+    if ( ty >= 0 && ty < grid.length && tx >= 0 && tx < grid[ 0 ].length ) {
+      if ( grid[ ty ][ tx ] === 3 ) return false;
+    }
+  }
+  return true;
+}
+
+function pickDirToTarget( choices, g, tx, ty ) {
+  let best = choices[ 0 ];
+  let bestDist = Infinity;
+  for ( const dir of choices ) {
+    const d = DIRS[ dir ];
+    const dist = Math.abs( g.x + d.x - tx ) + Math.abs( g.y + d.y - ty );
+    if ( dist < bestDist ) {
+      bestDist = dist;
+      best = dir;
+    }
+  }
+  return best;
+}
+
+function clamp( v, min, max ) {
+  return v < min ? min : v > max ? max : v;
+}
+
 function decideGhost( game, g ) {
   const grid = game.grid;
-  const p = game.pacman;
-
   const options = Object.keys( DIRS ).filter(
-    ( dir ) => dir !== OPPOSITE[ g.dir ] && canMove( grid, g.x, g.y, dir, 'ghost' )
+    ( dir ) => dir !== OPPOSITE[ g.dir ] && canGhostMove( grid, g, dir )
   );
   // Sin salida (callejon): permitir el giro de 180.
   const choices = options.length ? options : [ '' + OPPOSITE[ g.dir ] ];
 
-  if ( g.kind === 'hunter' ) {
-    const px = Math.round( p.x );
-    const py = Math.round( p.y );
-    let best = choices[ 0 ];
-    let bestDist = Infinity;
-    for ( const dir of choices ) {
-      const d = DIRS[ dir ];
-      const nx = g.x + d.x;
-      const ny = g.y + d.y;
-      const dist = Math.abs( nx - px ) + Math.abs( ny - py );
-      if ( dist < bestDist ) {
-        bestDist = dist;
-        best = dir;
-      }
-    }
-    g.dir = best;
-  } else {
-    g.dir = choices[ Math.floor( Math.random() * choices.length ) ];
+  // Fantasma liberado pero aun dentro de la pen: dirigirse a la salida.
+  if ( g.released && ghostInPen( g ) ) {
+    g.dir = pickDirToTarget( choices, g, 13, 11 );
+    return;
   }
+
+  const px = Math.round( game.pacman.x );
+  const py = Math.round( game.pacman.y );
+
+  if ( g.kind === 'blinky' ) {
+    g.dir = pickDirToTarget( choices, g, px, py );
+    return;
+  }
+
+  if ( g.kind === 'pinky' ) {
+    const pd = DIRS[ game.pacman.dir ] || { x: 0, y: 0 };
+    const tx = clamp( px + pd.x * 4, 0, grid[ 0 ].length - 1 );
+    const ty = clamp( py + pd.y * 4, 0, grid.length - 1 );
+    g.dir = pickDirToTarget( choices, g, tx, ty );
+    return;
+  }
+
+  if ( g.kind === 'inky' ) {
+    g.dir = choices[ Math.floor( Math.random() * choices.length ) ];
+    return;
+  }
+
+  if ( g.kind === 'clyde' ) {
+    const dist = Math.abs( Math.round( g.x ) - px ) + Math.abs( Math.round( g.y ) - py );
+    if ( dist > 8 ) {
+      g.dir = pickDirToTarget( choices, g, px, py );
+    } else {
+      g.dir = pickDirToTarget( choices, g, 1, 29 );
+    }
+    return;
+  }
+
+  // Fallback defensivo: movimiento aleatorio.
+  g.dir = choices[ Math.floor( Math.random() * choices.length ) ];
 }
 
 function moveGhost( game, g ) {
@@ -148,8 +204,11 @@ function moveGhost( game, g ) {
   if ( aligned( g.x ) && aligned( g.y ) ) {
     g.x = Math.round( g.x );
     g.y = Math.round( g.y );
+    if ( !g.released && performance.now() >= g.releaseAt ) {
+      g.released = true;
+    }
     decideGhost( game, g );
-    if ( !canMove( grid, g.x, g.y, g.dir, 'ghost' ) ) return;
+    if ( !canGhostMove( grid, g, g.dir ) ) return;
   }
 
   const d = DIRS[ g.dir ];
@@ -165,9 +224,13 @@ function resetPositions( game ) {
   p.dir = 'left';
   p.nextDir = null;
   game.ghosts.forEach( ( g, i ) => {
-    g.x = GHOST_STARTS[ i ].x;
-    g.y = GHOST_STARTS[ i ].y;
+    const start = GHOST_STARTS[ i ];
+    g.x = start.x;
+    g.y = start.y;
     g.dir = 'up';
+    g.exitDelayMs = start.exitDelayMs;
+    g.released = start.exitDelayMs === 0;
+    g.releaseAt = performance.now() + start.exitDelayMs;
   } );
 }
 
